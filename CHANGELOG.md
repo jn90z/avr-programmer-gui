@@ -15,3 +15,7 @@
 - Improve readability and isolate the pure HEX validator within the main script.
 - Add hardware-free regression checks and Windows CI.
 - Further source cleanup, device discovery and programming workflow improvements remain planned.
+
+- Correct Windows HEX file-handle lifetime on validation failure.
+- Clarify backend discovery, operation context, settings and CSV helpers.
+- Extract operation outcome classification and add eleven regression cases.
