@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1 / AVRDUDE 8.1 / AVR128DB48
+# Windows PowerShell 5.1 / AVRDUDE 8.1 / SerialUPDI
 # No fuse writes, forced signatures, or automatic programming on startup.
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -33,7 +33,7 @@ $script:pendingArgs=$null
 $script:nextAt=$null
 $script:rates=@('57600','28800','14400','9600','4800')
 $form = New-Object Windows.Forms.Form
-$form.Text = 'UPDI Production Programmer v1.2 | AVR128DB48'
+$form.Text = 'AVR Production Programmer v1.2 | SerialUPDI'
 $form.Size = New-Object Drawing.Size(940,925)
 $form.MinimumSize = New-Object Drawing.Size(940,600)
 $form.AutoScroll=$true
@@ -54,7 +54,22 @@ $refresh=Button 'Refresh' 385 54 85
 $null=Label 'Baud' 485 60 60
 $baud=Combo 545 57 110
 $baud.Items.AddRange(@('57600','28800','14400','9600','4800')); $baud.SelectedIndex=0
-$null=Label 'Target: AVR128DB48 | SerialUPDI' 670 60 236
+$null=Label 'MCU' 670 60 45
+$chip=Combo 715 57 191
+# UPDI-only devices; capacity in bytes. AVRDUDE verifies the selected device signature.
+$script:devices=[ordered]@{
+ 'AVR128DB48'=@{Id='128db48';Flash=131072}
+ 'AVR128DA48'=@{Id='128da48';Flash=131072}
+ 'AVR64DB32'=@{Id='64db32';Flash=65536}
+ 'AVR32DA32'=@{Id='32da32';Flash=32768}
+ 'ATmega4809'=@{Id='m4809';Flash=49152}
+ 'ATtiny1616'=@{Id='t1616';Flash=16384}
+ 'ATtiny3216'=@{Id='t3216';Flash=32768}
+ 'ATtiny1604'=@{Id='t1604';Flash=16384}
+ 'ATtiny817'=@{Id='t817';Flash=8192}
+}
+$chip.Items.AddRange([object[]]@($script:devices.Keys))
+$chip.SelectedIndex=0
 $null=Label 'Board / serial / lot ID' 16 100 150
 $board=TextBox 172 97 300
 $null=Label 'Operator' 490 100 80
@@ -77,7 +92,7 @@ $verify=Button 'Verify only' 410 263 135 45
 $backup=Button 'Backup flash / EEPROM' 555 263 220 45
 $cancel=Button 'Cancel' 785 263 121 45
 $cancel.Enabled=$false
-$status=Label 'READY - connect J3, apply target power, then Detect MCU.' 16 320 890
+$status=Label 'READY - connect UPDI and ground, apply rated target power, then Detect MCU.' 16 320 890
 $status.Font=New-Object Drawing.Font('Segoe UI',12,[Drawing.FontStyle]::Bold)
 $progress=New-Object Windows.Forms.ProgressBar; $progress.SetBounds(16,350,890,14); $form.Controls.Add($progress)
 $ioCheck=New-Object Windows.Forms.CheckBox; $ioCheck.Text='I/O functional test passed'; $ioCheck.SetBounds(16,377,245,28); $form.Controls.Add($ioCheck)
@@ -99,11 +114,13 @@ $retries=New-Object Windows.Forms.NumericUpDown; $retries.SetBounds(680,495,65,2
 $verbose=New-Object Windows.Forms.CheckBox; $verbose.Text='Debug'; $verbose.SetBounds(770,495,130,28); $form.Controls.Add($verbose)
 $summaryBox=New-Object Windows.Forms.TextBox; $summaryBox.ReadOnly=$true; $summaryBox.Multiline=$true; $summaryBox.ScrollBars='Vertical'; $summaryBox.SetBounds(16,533,890,115); $summaryBox.Text='Reliability results will appear here.'; $form.Controls.Add($summaryBox)
 $console=New-Object Windows.Forms.TextBox; $console.Multiline=$true; $console.ReadOnly=$true; $console.ScrollBars='Both'; $console.WordWrap=$false; $console.Font=New-Object Drawing.Font('Consolas',9); $console.SetBounds(16,658,890,200); $console.Anchor='Top,Left,Right'; $form.Controls.Add($console)
-$controls=@($benchmark,$reps,$delay,$retries,$verbose,$exe,$browseExe,$port,$refresh,$baud,$board,$operator,$io,$final,$browseIO,$browseFinal,$mode,$save,$detect,$program,$verify,$backup,$record,$fail,$newBoard,$clear,$ioCheck,$finalCheck,$notes)
+$controls=@($chip,$benchmark,$reps,$delay,$retries,$verbose,$exe,$browseExe,$port,$refresh,$baud,$board,$operator,$io,$final,$browseIO,$browseFinal,$mode,$save,$detect,$program,$verify,$backup,$record,$fail,$newBoard,$clear,$ioCheck,$finalCheck,$notes)
 function Log([string]$s) { $line="[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $s"; $console.AppendText($line+"`r`n"); Add-Content -LiteralPath $session -Value $line -Encoding UTF8; if($script:runLog){ Add-Content -LiteralPath $script:runLog -Value $line -Encoding UTF8 } }
 function SetStatus($s,$kind='normal') { $status.Text=$s; $status.ForeColor= switch($kind){ 'pass' {[Drawing.Color]::DarkGreen} 'fail' {[Drawing.Color]::Firebrick} default {[Drawing.Color]::Black} } }
 function ErrorBox($s) { [void][Windows.Forms.MessageBox]::Show($form,$s,'UPDI Programmer','OK','Warning') }
-function FindExe { $p=Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude\avrdude_v8.1-released\bin\avrdude.exe'; if(Test-Path -LiteralPath $p){return $p}; $p=Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude'; if(Test-Path $p){$hit=Get-ChildItem $p -Filter avrdude.exe -Recurse -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if($hit){return $hit.FullName}}; return '' }
+function FindExe { 
+ foreach($candidate in @((Join-Path $PSScriptRoot 'avrdude\bin\avrdude.exe'),(Join-Path $PSScriptRoot 'avrdude\avrdude.exe'))){if(Test-Path -LiteralPath $candidate -PathType Leaf){return $candidate}}
+ $p=Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude\avrdude_v8.1-released\bin\avrdude.exe'; if(Test-Path -LiteralPath $p){return $p}; $p=Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude'; if(Test-Path $p){$hit=Get-ChildItem $p -Filter avrdude.exe -Recurse -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if($hit){return $hit.FullName}}; $cmd=Get-Command avrdude.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd){return $cmd.Source}; return '' }
 # Show Windows friendly names, but keep the actual COM identifier for AVRDUDE.
 function SelectedComPort {
  if($port.SelectedIndex -ge 0 -and $port.Text -match '(?i)(?:^|\()(COM\d+)\)?$'){return $Matches[1].ToUpperInvariant()}
@@ -149,11 +166,11 @@ function RefreshPorts([switch]$RawOnly) {
  if(!$RawOnly -and $port.SelectedIndex -ge 0){Log "Selected programmer: $($port.Text) | Port=$(SelectedComPort)"}
 }
 function PickFile($target,$filter) { $d=New-Object Windows.Forms.OpenFileDialog; $d.Filter=$filter; if($d.ShowDialog($form) -eq 'OK'){$target.Text=$d.FileName}; $d.Dispose() }
-function SaveSettings { @{Exe=$exe.Text;Port=(SelectedComPort);Baud=$baud.Text;IO=$io.Text;Final=$final.Text;Operator=$operator.Text;Schema=12;Reps=[int]$reps.Value;Delay=[int]$delay.Value;Retries=[int]$retries.Value;Debug=$verbose.Checked}|ConvertTo-Json|Set-Content -LiteralPath $settings -Encoding UTF8 }
+function SaveSettings { @{Exe=$exe.Text;Port=(SelectedComPort);Baud=$baud.Text;IO=$io.Text;Final=$final.Text;Operator=$operator.Text;Schema=12;Device=$chip.Text;Reps=[int]$reps.Value;Delay=[int]$delay.Value;Retries=[int]$retries.Value;Debug=$verbose.Checked}|ConvertTo-Json|Set-Content -LiteralPath $settings -Encoding UTF8 }
 function ResetEvidence { $script:ioPassed=$false; $script:finalPassed=$false; $ioCheck.Checked=$false; $finalCheck.Checked=$false; $ioCheck.Enabled=$false; $finalCheck.Enabled=$false }
 function CurrentFirmware { if($mode.SelectedIndex -eq 0){return $io.Text.Trim()} return $final.Text.Trim() }
-function AddRecord($operation,$result,$exitCode,$ctx,$detail='') { [pscustomobject][ordered]@{Timestamp=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz');BoardID=$ctx.Board;Operator=$ctx.Operator;Operation=$operation;Result=$result;ExitCode=$exitCode;Port=$ctx.Port;Baud=$ctx.Baud;MCU='AVR128DB48';Firmware=$ctx.Firmware;SHA256=$ctx.Hash;Log=$ctx.Log;Notes=$detail} | Export-Csv -LiteralPath $csv -Append -NoTypeInformation -Encoding UTF8 -ErrorAction Stop }
-function Context($firmware='') { $hash=''; if($firmware){$hash=(Get-FileHash -LiteralPath $firmware -Algorithm SHA256).Hash}; @{Board=$board.Text.Trim();Operator=$operator.Text.Trim();Port=(SelectedComPort);Baud=$baud.Text;Firmware=$firmware;Hash=$hash;Log=$session;Mode=$mode.SelectedIndex} }
+function AddRecord($operation,$result,$exitCode,$ctx,$detail='') { [pscustomobject][ordered]@{Timestamp=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz');BoardID=$ctx.Board;Operator=$ctx.Operator;Operation=$operation;Result=$result;ExitCode=$exitCode;Port=$ctx.Port;Baud=$ctx.Baud;MCU=$ctx.Device;Firmware=$ctx.Firmware;SHA256=$ctx.Hash;Log=$ctx.Log;Notes=$detail} | Export-Csv -LiteralPath $csv -Append -NoTypeInformation -Encoding UTF8 -ErrorAction Stop }
+function Context($firmware='') { $hash=''; if($firmware){$hash=(Get-FileHash -LiteralPath $firmware -Algorithm SHA256).Hash}; @{Board=$board.Text.Trim();Operator=$operator.Text.Trim();Port=(SelectedComPort);Baud=$baud.Text;Firmware=$firmware;Hash=$hash;Log=$session;Mode=$mode.SelectedIndex;Device=$chip.Text;Part=$script:devices[$chip.Text].Id;FlashSize=$script:devices[$chip.Text].Flash} }
 function ValidateHex($path) {
  if(-not (Test-Path -LiteralPath $path -PathType Leaf)){throw 'Select an existing HEX file.'}
  $upper=0L; $eof=$false; $count=0L
@@ -164,7 +181,7 @@ function ValidateHex($path) {
   if($b.Count -lt 5 -or $b.Count -ne ($b[0]+5) -or ((($b|Measure-Object -Sum).Sum)%256)){throw 'Invalid HEX length or checksum.'}
   $addr=$b[1]*256+$b[2]; $n=$b[0]
   switch($b[3]){
-   0 {if(($upper+$addr+$n) -gt 131072){throw 'HEX data exceeds AVR128DB48 flash. Use a flash-only HEX file.'}; $count+=$n}
+   0 {if(($upper+$addr+$n) -gt $script:devices[$chip.Text].Flash){throw "HEX data exceeds $($chip.Text) flash. Use a flash-only HEX file."}; $count+=$n}
    1 {if($n -ne 0 -or $addr -ne 0){throw 'Invalid EOF.'}; $eof=$true}
    2 {if($n -ne 2 -or $addr -ne 0){throw 'Invalid segment address.'}; $upper=16L*($b[4]*256+$b[5])}
    4 {if($n -ne 2 -or $addr -ne 0){throw 'Invalid linear address.'}; $upper=65536L*($b[4]*256+$b[5])}
@@ -199,7 +216,7 @@ function LaunchAttempt($argsList) {
 }
 function DetectArgs($rate) {
  $v=if($verbose.Checked){'-vvvv'}else{'-v'}
- @('-C',$script:detectCfg,'-c','serialupdi','-p','128db48','-P',$script:context.Port,'-b',[string]$rate,'-n',$v)
+ @('-C',$script:detectCfg,'-c','serialupdi','-p',$script:context.Part,'-P',$script:context.Port,'-b',[string]$rate,'-n',$v)
 }
 function QueueAttempt($argsList) {
  $script:pendingArgs=@($argsList); $script:nextAt=(Get-Date).AddMilliseconds([int]$delay.Value); $timer.Start()
@@ -215,14 +232,17 @@ function StartOperation($operation) {
  if($script:busy){return}
  try{
   if(!(Test-Path -LiteralPath $exe.Text -PathType Leaf)){throw 'AVRDUDE executable not found. Browse to avrdude.exe.'}
-  $cfg=Join-Path (Split-Path (Split-Path $exe.Text -Parent) -Parent) 'etc\avrdude.conf'
-  if(!(Test-Path -LiteralPath $cfg -PathType Leaf)){throw "Configuration file not found: $cfg"}
+  $exe.Text=(Resolve-Path -LiteralPath $exe.Text).Path
+  $exeDir=Split-Path $exe.Text -Parent
+  $cfg=@((Join-Path $exeDir 'avrdude.conf'),(Join-Path (Split-Path $exeDir -Parent) 'etc\avrdude.conf'),(Join-Path $exeDir 'etc\avrdude.conf')) | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf} | Select-Object -First 1
+  if(!$cfg){throw 'AVRDUDE configuration file not found beside executable or in etc directory.'}
+  if(!$script:devices.Contains($chip.Text)){throw 'Select a supported UPDI target.'}
   if(!(SelectedComPort) -or (SelectedComPort) -notin [IO.Ports.SerialPort]::GetPortNames()){throw 'Select an available COM port and refresh if necessary.'}; if(!$operator.Text.Trim()){throw 'Enter operator name.'}
   if($operation -notin @('Detect','Benchmark') -and !$board.Text.Trim()){throw 'Enter a board serial or lot ID.'}
   $fw=''; if($operation -in @('Program','Verify')){$fw=CurrentFirmware; ValidateHex $fw; $fw=(Resolve-Path -LiteralPath $fw).Path}
   if($operation -eq 'Program'){
    if($mode.SelectedIndex -eq 1 -and (!$script:ioPassed -or !$ioCheck.Checked)){throw 'Complete I/O programming and functional test before final programming.'}
-   if([Windows.Forms.MessageBox]::Show($form,"Program $($board.Text) with $($mode.Text)?`r`n$fw`r`nExisting flash may be erased. EEPROM may also be affected by chip erase depending on fuses. No fuse writes will be requested.",'Confirm programming','YesNo','Warning') -ne 'Yes'){return}
+   if([Windows.Forms.MessageBox]::Show($form,"Program $($board.Text) ($($chip.Text)) with $($mode.Text)?`r`nConfirm target power and matching logic voltage.`r`n$fw`r`nExisting flash may be erased. EEPROM may also be affected by chip erase depending on fuses. No fuse writes will be requested.",'Confirm programming','YesNo','Warning') -ne 'Yes'){return}
    if($mode.SelectedIndex -eq 0){ResetEvidence}else{if(!$script:ioPassed -or !$ioCheck.Checked){Log 'WARNING: Final firmware selected without a recorded I/O test pass. Board PASS will require both stages.'}; $script:finalPassed=$false; $finalCheck.Checked=$false}
   }
   $ctx=Context $fw; $script:attempt=0; $script:retryRates=@(); $script:context=$ctx
@@ -241,7 +261,7 @@ function StartOperation($operation) {
   $tag="$(Get-Date -Format 'yyyyMMdd_HHmmss_fff')_${PID}_$operation"; $script:runLog=Join-Path $logs "$tag.log"; $ctx.Log=$script:runLog
   if($operation -eq 'Benchmark'){$script:benchCsv=Join-Path $logs "$tag.csv"}
   $script:outputFile=Join-Path $logs "$tag.stdout.tmp"; $script:errorFile=Join-Path $logs "$tag.stderr.tmp"; $script:offsets=@{}; $script:offsets[$script:outputFile]=0L; $script:offsets[$script:errorFile]=0L
-  $argsList=@('-C',$cfg,'-c','serialupdi','-p','128db48','-P',(SelectedComPort),'-b',$baud.Text)
+  $argsList=@('-C',$cfg,'-c','serialupdi','-p',$ctx.Part,'-P',$ctx.Port,'-b',$baud.Text)
   switch($operation){
    'Detect' {$argsList=DetectArgs $ctx.Baud}
    'Benchmark' {$argsList=DetectArgs $ctx.Baud}
@@ -249,7 +269,7 @@ function StartOperation($operation) {
    'Verify' {$argsList+=@('-n','-U',"flash:v:${fw}:i")}
    'Backup' {$dir=Join-Path $logs "Backup_$tag"; New-Item -ItemType Directory -Path $dir -Force|Out-Null; $argsList+=@('-n','-A','-U',"flash:r:${dir}\flash.bin:r",'-U',"eeprom:r:${dir}\eeprom.hex:i"); Log "Backup directory: $dir"}
   }
-  Log "START $operation | Board=$($ctx.Board) | Operator=$($ctx.Operator) | Mode=$($mode.Text) | SHA256=$($ctx.Hash)"
+  Log "START $operation | Board=$($ctx.Board) | Operator=$($ctx.Operator) | Mode=$($mode.Text) | MCU=$($ctx.Device) | SHA256=$($ctx.Hash)"
   SetBusy $true; SetStatus "$operation in progress..."
   if($operation -eq 'Program'){
    $script:pendingProgram=@($argsList); $script:last='Preflight'; Log 'Read-only communication check before single programming attempt.'
@@ -272,9 +292,9 @@ $timer.Add_Tick({
   $timer.Stop(); $script:proc.WaitForExit(); Drain
   $code=$null; try{$code=$script:proc.ExitCode}catch{Log "Exit code unavailable: $_"}
   $duration=[int]((Get-Date)-$script:started).TotalMilliseconds
-  $signatureOK=$script:operationText -match '(?i)device signature\s*=\s*(?:0x)?1e\s*97\s*0c'
+  $signatureOK=$script:operationText -match '(?i)device signature\s*=\s*(?:0x)?[0-9a-f]{2}\s*[0-9a-f]{2}\s*[0-9a-f]{2}'
   $result=if($script:stopRequested){'CANCELLED'}elseif(!$script:exitTimedOut -and $null -ne $code -and $code -eq 0 -and ($script:last -notin @('Detect','Benchmark','Preflight') -or $signatureOK)){'PASS'}else{'FAIL'}
-  $classification=if($result -eq 'PASS'){'OK'}elseif($script:stopRequested){'Cancelled'}elseif($script:exitTimedOut){'Timeout'}elseif($script:operationText -match '(?i)UPDI link initialization failed|initialization failed'){'UPDI communication'}elseif($script:operationText -match '(?i)signature.*(?:invalid|expected|mismatch)'){'Device signature'}elseif($script:operationText -match '(?i)verification error|verify failed'){'Verification'}elseif($script:operationText -match '(?i)cannot open|access is denied|ser_open'){'Serial port'}else{'Unknown failure'}
+  $classification=if($result -eq 'PASS'){'OK'}elseif($script:stopRequested){'Cancelled'}elseif($script:exitTimedOut){'Timeout'}elseif($script:operationText -match '(?i)UPDI link initialization failed|initialization failed'){'UPDI communication'}elseif($script:operationText -match '(?i)signature.*(?:invalid|expected|mismatch)'){'Device signature'}elseif($script:operationText -match '(?i)dummy write operation failed|wait NVM ready|updi_nvm_wait_ready|unable to write flash'){'NVM programming'}elseif($script:operationText -match '(?i)verification error|verify failed'){'Verification'}elseif($script:operationText -match '(?i)cannot open|access is denied|ser_open'){'Serial port'}else{'Unknown failure'}
   if($null -eq $code){$code='UNAVAILABLE'}
   Log "ATTEMPT END | $result | Exit code=$code | Duration=${duration}ms | Classification=$classification"
   if($script:last -eq 'Benchmark'){
@@ -308,7 +328,7 @@ $timer.Add_Tick({
    }catch{Log "Preflight aborted: $_"; $result='FAIL'; $classification='Preflight failure'}
   }
   if($script:last -eq 'Preflight' -and $result -ne 'PASS'){Log 'Programming not started.'; $script:pendingProgram=$null}
-  if($script:last -eq 'Detect' -and $result -eq 'PASS'){$baud.SelectedItem=[string]$script:context.Baud; Log "Confirmed AVR128DB48 at $($script:context.Baud) baud."}
+  if($script:last -eq 'Detect' -and $result -eq 'PASS'){$baud.SelectedItem=[string]$script:context.Baud; Log "Confirmed $($script:context.Device) at $($script:context.Baud) baud."}
   if($script:last -eq 'Detect' -and $result -eq 'FAIL'){Log 'Check target power, common ground, UPDI contact, voltage selector and COM port. Power-cycle target and reconnect USB before retrying. Do not force signature or apply high voltage.'}
   if($script:last -eq 'Program' -and $result -eq 'PASS'){if($script:context.Mode -eq 0){$script:ioPassed=$true; $script:ioHash=$script:context.Hash}else{$script:finalPassed=$true; $script:finalHash=$script:context.Hash}}
   if($script:last -eq 'Verify' -and $result -ne 'PASS'){if($script:context.Mode -eq 0){$script:ioPassed=$false;$ioCheck.Checked=$false}else{$script:finalPassed=$false;$finalCheck.Checked=$false}}
@@ -336,12 +356,12 @@ $cancel.Add_Click({
 })
 $newBoard.Add_Click({$board.Clear(); $notes.Clear(); ResetEvidence; $mode.SelectedIndex=0; SetStatus 'READY - enter next board ID'; $board.Focus()})
 $clear.Add_Click({$console.Clear()})
-$operator.Add_TextChanged({ResetEvidence}); $board.Add_TextChanged({ResetEvidence}); $io.Add_TextChanged({ResetEvidence}); $final.Add_TextChanged({ResetEvidence}); $port.Add_SelectedIndexChanged({ResetEvidence}); $exe.Add_TextChanged({ResetEvidence})
+$chip.Add_SelectedIndexChanged({ResetEvidence}); $operator.Add_TextChanged({ResetEvidence}); $board.Add_TextChanged({ResetEvidence}); $io.Add_TextChanged({ResetEvidence}); $final.Add_TextChanged({ResetEvidence}); $port.Add_SelectedIndexChanged({ResetEvidence}); $exe.Add_TextChanged({ResetEvidence})
 $record.Add_Click({try{if(!$board.Text.Trim() -or !$operator.Text.Trim()){throw 'Enter board ID and operator.'}; if(!$script:ioPassed -or !$script:finalPassed -or !$ioCheck.Checked -or !$finalCheck.Checked){throw 'Both firmware programming operations and both functional tests must pass before recording board PASS.'}; if((Get-FileHash -LiteralPath $io.Text -Algorithm SHA256).Hash -ne $script:ioHash -or (Get-FileHash -LiteralPath $final.Text -Algorithm SHA256).Hash -ne $script:finalHash){throw 'Firmware files changed since programming. Repeat the workflow.'}; $ctx=Context; AddRecord 'Board disposition' 'PASS' '' $ctx $notes.Text; Log "BOARD PASS | $($ctx.Board) | $($notes.Text)"; SetStatus 'BOARD PASS RECORDED' pass; ResetEvidence}catch{ErrorBox $_.Exception.Message}})
 $fail.Add_Click({try{if(!$board.Text.Trim() -or !$operator.Text.Trim() -or !$notes.Text.Trim()){throw 'Enter board ID, operator and failure reason.'}; $ctx=Context; AddRecord 'Board disposition' 'FAIL' '' $ctx $notes.Text; Log "BOARD FAIL | $($ctx.Board) | $($notes.Text)"; SetStatus 'BOARD FAIL RECORDED' fail; ResetEvidence}catch{ErrorBox $_.Exception.Message}})
 $form.Add_FormClosing({param($sender,$e) if($script:busy){$e.Cancel=$true; ErrorBox 'Wait for the operation to finish or cancel it before closing.'}else{try{SaveSettings}catch{}}})
 $exe.Text=FindExe; RefreshPorts -RawOnly
-if(Test-Path -LiteralPath $settings){try{$s=Get-Content -LiteralPath $settings -Raw|ConvertFrom-Json; if($s.Exe -and (Test-Path -LiteralPath $s.Exe)){$exe.Text=$s.Exe}; if($s.Schema -eq 12){if($baud.Items.Contains($s.Baud)){$baud.SelectedItem=$s.Baud}; if($null -ne $s.Reps){$reps.Value=$s.Reps}; if($null -ne $s.Delay){$delay.Value=$s.Delay}; if($null -ne $s.Retries){$retries.Value=$s.Retries}; $verbose.Checked=[bool]$s.Debug}; $io.Text=[string]$s.IO; $final.Text=[string]$s.Final; if($s.Operator){$operator.Text=$s.Operator}}catch{Log 'Saved settings could not be loaded.'}}
+if(Test-Path -LiteralPath $settings){try{$s=Get-Content -LiteralPath $settings -Raw|ConvertFrom-Json; if($s.Exe -and (Test-Path -LiteralPath $s.Exe)){$exe.Text=$s.Exe}; if($s.Schema -eq 12){if($s.Device -and $chip.Items.Contains($s.Device)){$chip.SelectedItem=$s.Device};if($baud.Items.Contains($s.Baud)){$baud.SelectedItem=$s.Baud}; if($null -ne $s.Reps){$reps.Value=$s.Reps}; if($null -ne $s.Delay){$delay.Value=$s.Delay}; if($null -ne $s.Retries){$retries.Value=$s.Retries}; $verbose.Checked=[bool]$s.Debug}; $io.Text=[string]$s.IO; $final.Text=[string]$s.Final; if($s.Operator){$operator.Text=$s.Operator}}catch{Log 'Saved settings could not be loaded.'}}
 ResetEvidence; Log "Session started. Logs: $logs"
 # Render the raw port list first, then resolve friendly names shortly after display.
 $portDiscoveryTimer=New-Object Windows.Forms.Timer
