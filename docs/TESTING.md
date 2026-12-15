@@ -47,6 +47,10 @@ Record backend version, device, adapter, baud, firmware hash, fixture and result
 
 The original AVR128DB48 workflow was exercised on hardware. The generalized profiles and subsequent source changes are not independently hardware-qualified.
 
+## Automated tests
+
+Run `powershell.exe -NoProfile -File .\tests\Programmer.Tests.ps1` from the repository root. The script parses the application and loads only the HEX validator via its AST; no GUI or hardware is opened. Nine synthetic cases cover valid records, invalid checksums, EOF, flash boundaries and extended addressing. CI runs these checks on Windows. Additional coverage is planned.
+
 ## Future automated tests
 
 Use synthetic fixtures generated at test runtime (not customer firmware). Extract pure HEX validation, target selection, command construction, retry planning, and result classification. Mock the native process for timeout, nonzero exit, cancellation, and verification cases. Run PowerShell 5.1 parsing and tests on Windows CI. Hardware qualification remains separate.
