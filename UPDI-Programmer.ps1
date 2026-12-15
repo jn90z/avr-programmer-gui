@@ -1,5 +1,17 @@
-# Windows PowerShell 5.1 / AVRDUDE 8.1 / SerialUPDI
-# No fuse writes, forced signatures, or automatic programming on startup.
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    AVRDUDE SerialUPDI production programmer with a Windows Forms interface.
+.DESCRIPTION
+    Detects targets, validates Intel HEX, programs and verifies flash,
+    benchmarks communication, and records two-stage production evidence.
+.NOTES
+    Baseline v1.2. See docs/ARCHITECTURE.md and docs/TESTING.md.
+    No forced device signatures, fuse writes or automatic write retries.
+#>
+
+# ----- 01. Runtime dependencies and local data paths -----
+# Resolve machine-specific paths at runtime; never commit local settings or firmware.
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -9,6 +21,9 @@ New-Item -ItemType Directory -Path $logs -Force | Out-Null
 $settings = Join-Path $root 'settings.json'
 $csv = Join-Path $logs 'Production.csv'
 $session = Join-Path $logs ("Session_{0}_{1}.log" -f (Get-Date -Format 'yyyyMMdd_HHmmss'),$PID)
+
+# ----- 02. Shared operation state -----
+# The UI timer owns process completion. Busy prevents concurrent operations; pendingArgs holds delayed work.
 $script:busy = $false
 $script:proc = $null
 $script:last = $null
@@ -32,6 +47,9 @@ $script:detectCfg=$null
 $script:pendingArgs=$null
 $script:nextAt=$null
 $script:rates=@('57600','28800','14400','9600','4800')
+
+# ----- 03. Form construction -----
+# Preserve the v1.2 layout for operator familiarity. Control factories return controls already added to the form.
 $form = New-Object Windows.Forms.Form
 $form.Text = 'AVR Production Programmer v1.2 | SerialUPDI'
 $form.Size = New-Object Drawing.Size(940,925)
@@ -40,9 +58,26 @@ $form.AutoScroll=$true
 $form.AutoScrollMinSize=New-Object Drawing.Size(920,865)
 $form.StartPosition = 'CenterScreen'
 $form.Font = New-Object Drawing.Font('Segoe UI',10)
-function Label($text,$x,$y,$w=150) { $c=New-Object Windows.Forms.Label; $c.Text=$text; $c.SetBounds($x,$y,$w,24); $form.Controls.Add($c); $c }
-function TextBox($x,$y,$w) { $c=New-Object Windows.Forms.TextBox; $c.SetBounds($x,$y,$w,26); $form.Controls.Add($c); $c }
-function Button($text,$x,$y,$w,$h=34) { $c=New-Object Windows.Forms.Button; $c.Text=$text; $c.SetBounds($x,$y,$w,$h); $form.Controls.Add($c); $c }
+function Label($text,$x,$y,$w=150) {
+    $c=New-Object Windows.Forms.Label
+    $c.Text=$text
+    $c.SetBounds($x,$y,$w,24)
+    $form.Controls.Add($c)
+    $c
+}
+function TextBox($x,$y,$w) {
+    $c=New-Object Windows.Forms.TextBox
+    $c.SetBounds($x,$y,$w,26)
+    $form.Controls.Add($c)
+    $c
+}
+function Button($text,$x,$y,$w,$h=34) {
+    $c=New-Object Windows.Forms.Button
+    $c.Text=$text
+    $c.SetBounds($x,$y,$w,$h)
+    $form.Controls.Add($c)
+    $c
+}
 function Combo($x,$y,$w) { $c=New-Object Windows.Forms.ComboBox; $c.DropDownStyle='DropDownList'; $c.SetBounds($x,$y,$w,28); $form.Controls.Add($c); $c }
 $null=Label 'AVRDUDE executable' 16 18
 $exe=TextBox 172 16 640
@@ -115,9 +150,15 @@ $verbose=New-Object Windows.Forms.CheckBox; $verbose.Text='Debug'; $verbose.SetB
 $summaryBox=New-Object Windows.Forms.TextBox; $summaryBox.ReadOnly=$true; $summaryBox.Multiline=$true; $summaryBox.ScrollBars='Vertical'; $summaryBox.SetBounds(16,533,890,115); $summaryBox.Text='Reliability results will appear here.'; $form.Controls.Add($summaryBox)
 $console=New-Object Windows.Forms.TextBox; $console.Multiline=$true; $console.ReadOnly=$true; $console.ScrollBars='Both'; $console.WordWrap=$false; $console.Font=New-Object Drawing.Font('Consolas',9); $console.SetBounds(16,658,890,200); $console.Anchor='Top,Left,Right'; $form.Controls.Add($console)
 $controls=@($chip,$benchmark,$reps,$delay,$retries,$verbose,$exe,$browseExe,$port,$refresh,$baud,$board,$operator,$io,$final,$browseIO,$browseFinal,$mode,$save,$detect,$program,$verify,$backup,$record,$fail,$newBoard,$clear,$ioCheck,$finalCheck,$notes)
+
+# ----- 04. Logging and feedback -----
+# Session log spans the application lifetime; runLog is scoped to one operation.
 function Log([string]$s) { $line="[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $s"; $console.AppendText($line+"`r`n"); Add-Content -LiteralPath $session -Value $line -Encoding UTF8; if($script:runLog){ Add-Content -LiteralPath $script:runLog -Value $line -Encoding UTF8 } }
 function SetStatus($s,$kind='normal') { $status.Text=$s; $status.ForeColor= switch($kind){ 'pass' {[Drawing.Color]::DarkGreen} 'fail' {[Drawing.Color]::Firebrick} default {[Drawing.Color]::Black} } }
 function ErrorBox($s) { [void][Windows.Forms.MessageBox]::Show($form,$s,'UPDI Programmer','OK','Warning') }
+
+# ----- 05. Backend discovery -----
+# Prefer portable files, then DxCore, then PATH. Saved preferences can override discovery.
 function FindExe { 
  foreach($candidate in @((Join-Path $PSScriptRoot 'avrdude\bin\avrdude.exe'),(Join-Path $PSScriptRoot 'avrdude\avrdude.exe'))){if(Test-Path -LiteralPath $candidate -PathType Leaf){return $candidate}}
  $p=Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude\avrdude_v8.1-released\bin\avrdude.exe'; if(Test-Path -LiteralPath $p){return $p}; $p=Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude'; if(Test-Path $p){$hit=Get-ChildItem $p -Filter avrdude.exe -Recurse -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if($hit){return $hit.FullName}}; $cmd=Get-Command avrdude.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd){return $cmd.Source}; return '' }
@@ -126,6 +167,9 @@ function SelectedComPort {
  if($port.SelectedIndex -ge 0 -and $port.Text -match '(?i)(?:^|\()(COM\d+)\)?$'){return $Matches[1].ToUpperInvariant()}
  return ''
 }
+
+# ----- 06. Serial device discovery -----
+# Use PnP names rather than Win32_SerialPort alone. Select only a unique CH340; pass raw COM identifiers to AVRDUDE.
 function RefreshPorts([switch]$RawOnly) {
  if($script:busy){return}
  $old=SelectedComPort
@@ -165,12 +209,28 @@ function RefreshPorts([switch]$RawOnly) {
  }finally{$port.EndUpdate()}
  if(!$RawOnly -and $port.SelectedIndex -ge 0){Log "Selected programmer: $($port.Text) | Port=$(SelectedComPort)"}
 }
+
+# ----- 07. Settings and production evidence -----
+# Local preferences are not programming evidence. Changing board, target, firmware, operator, port or backend invalidates evidence.
 function PickFile($target,$filter) { $d=New-Object Windows.Forms.OpenFileDialog; $d.Filter=$filter; if($d.ShowDialog($form) -eq 'OK'){$target.Text=$d.FileName}; $d.Dispose() }
 function SaveSettings { @{Exe=$exe.Text;Port=(SelectedComPort);Baud=$baud.Text;IO=$io.Text;Final=$final.Text;Operator=$operator.Text;Schema=12;Device=$chip.Text;Reps=[int]$reps.Value;Delay=[int]$delay.Value;Retries=[int]$retries.Value;Debug=$verbose.Checked}|ConvertTo-Json|Set-Content -LiteralPath $settings -Encoding UTF8 }
-function ResetEvidence { $script:ioPassed=$false; $script:finalPassed=$false; $ioCheck.Checked=$false; $finalCheck.Checked=$false; $ioCheck.Enabled=$false; $finalCheck.Enabled=$false }
+function ResetEvidence {
+    $script:ioPassed=$false
+    $script:finalPassed=$false
+    $ioCheck.Checked=$false
+    $finalCheck.Checked=$false
+    $ioCheck.Enabled=$false
+    $finalCheck.Enabled=$false
+}
 function CurrentFirmware { if($mode.SelectedIndex -eq 0){return $io.Text.Trim()} return $final.Text.Trim() }
 function AddRecord($operation,$result,$exitCode,$ctx,$detail='') { [pscustomobject][ordered]@{Timestamp=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz');BoardID=$ctx.Board;Operator=$ctx.Operator;Operation=$operation;Result=$result;ExitCode=$exitCode;Port=$ctx.Port;Baud=$ctx.Baud;MCU=$ctx.Device;Firmware=$ctx.Firmware;SHA256=$ctx.Hash;Log=$ctx.Log;Notes=$detail} | Export-Csv -LiteralPath $csv -Append -NoTypeInformation -Encoding UTF8 -ErrorAction Stop }
+
+# ----- 08. Operation snapshot -----
+# Capture selected device, part ID, flash capacity and firmware hash for logging and command construction.
 function Context($firmware='') { $hash=''; if($firmware){$hash=(Get-FileHash -LiteralPath $firmware -Algorithm SHA256).Hash}; @{Board=$board.Text.Trim();Operator=$operator.Text.Trim();Port=(SelectedComPort);Baud=$baud.Text;Firmware=$firmware;Hash=$hash;Log=$session;Mode=$mode.SelectedIndex;Device=$chip.Text;Part=$script:devices[$chip.Text].Id;FlashSize=$script:devices[$chip.Text].Flash} }
+
+# ----- 09. Intel HEX validation -----
+# Validate syntax, checksums, EOF and device-specific flash address bounds. This does not validate firmware behavior.
 function ValidateHex($path) {
  if(-not (Test-Path -LiteralPath $path -PathType Leaf)){throw 'Select an existing HEX file.'}
  $upper=0L; $eof=$false; $count=0L
@@ -192,6 +252,9 @@ function ValidateHex($path) {
  }
  if(!$eof -or !$count){throw 'HEX is empty or missing EOF.'}
 }
+
+# ----- 10. Native process execution -----
+# Disable inputs during operations. Keep a process handle and drain stdout/stderr by offset; cross-stream order is not guaranteed.
 function SetBusy($value) { $script:busy=$value; foreach($c in $controls){$c.Enabled=!$value}; $cancel.Enabled=$value; $progress.Style=if($value){'Marquee'}else{'Blocks'}; if(!$value){$ioCheck.Enabled=$script:ioPassed; $finalCheck.Enabled=$script:finalPassed} }
 function QuoteArg([string]$arg) { if($arg.Contains('"') -or $arg.EndsWith('\')){throw 'Unsupported quote or trailing slash in argument.'}; '"'+$arg+'"' }
 function Drain {
@@ -214,6 +277,9 @@ function LaunchAttempt($argsList) {
  $null=$script:proc.Handle
  $timer.Start()
 }
+
+# ----- 11. Read-only detection and scheduling -----
+# Use -n for detection. Queue attempts via the timer rather than sleeping on the UI thread.
 function DetectArgs($rate) {
  $v=if($verbose.Checked){'-vvvv'}else{'-v'}
  @('-C',$script:detectCfg,'-c','serialupdi','-p',$script:context.Part,'-P',$script:context.Port,'-b',[string]$rate,'-n',$v)
@@ -228,6 +294,9 @@ function ShowBenchmark {
  })
  $summaryBox.Text=$lines -join "`r`n"
 }
+
+# ----- 12. Operation entry point -----
+# Validate prerequisites, capture context and confirm writes. Program requires read-only preflight; never retry a write automatically.
 function StartOperation($operation) {
  if($script:busy){return}
  try{
@@ -277,6 +346,9 @@ function StartOperation($operation) {
   }else{LaunchAttempt $argsList}
  }catch{Log "ERROR: $($_.Exception.Message)"; SetStatus 'ERROR - operation not completed' fail; SetBusy $false; $script:runLog=$null; ErrorBox $_.Exception.Message}
 }
+
+# ----- 13. Operation state machine -----
+# Launch queued work, drain output, enforce detection timeout, classify completion and transition or persist results.
 $timer=New-Object Windows.Forms.Timer; $timer.Interval=250
 $timer.Add_Tick({
  if($script:pendingArgs -and !$script:proc -and (Get-Date) -ge $script:nextAt){
@@ -337,6 +409,9 @@ $timer.Add_Tick({
   Remove-Item -LiteralPath $script:outputFile,$script:errorFile -ErrorAction SilentlyContinue; $script:runLog=$null
  }
 })
+
+# ----- 14. Event wiring -----
+# Route operations through StartOperation. Keep functional test evidence distinct from programming evidence.
 $browseExe.Add_Click({PickFile $exe 'AVRDUDE executable|avrdude.exe'}); $browseIO.Add_Click({PickFile $io 'Intel HEX|*.hex'}); $browseFinal.Add_Click({PickFile $final 'Intel HEX|*.hex'})
 $refresh.Add_Click({RefreshPorts}); $save.Add_Click({try{SaveSettings; Log 'Settings saved.'}catch{ErrorBox $_.Exception.Message}}); $openLogs.Add_Click({Start-Process explorer.exe -ArgumentList (QuoteArg $logs)})
 $benchmark.Add_Click({StartOperation 'Benchmark'}); $detect.Add_Click({StartOperation 'Detect'}); $program.Add_Click({StartOperation 'Program'}); $verify.Add_Click({StartOperation 'Verify'}); $backup.Add_Click({StartOperation 'Backup'})
@@ -360,6 +435,9 @@ $chip.Add_SelectedIndexChanged({ResetEvidence}); $operator.Add_TextChanged({Rese
 $record.Add_Click({try{if(!$board.Text.Trim() -or !$operator.Text.Trim()){throw 'Enter board ID and operator.'}; if(!$script:ioPassed -or !$script:finalPassed -or !$ioCheck.Checked -or !$finalCheck.Checked){throw 'Both firmware programming operations and both functional tests must pass before recording board PASS.'}; if((Get-FileHash -LiteralPath $io.Text -Algorithm SHA256).Hash -ne $script:ioHash -or (Get-FileHash -LiteralPath $final.Text -Algorithm SHA256).Hash -ne $script:finalHash){throw 'Firmware files changed since programming. Repeat the workflow.'}; $ctx=Context; AddRecord 'Board disposition' 'PASS' '' $ctx $notes.Text; Log "BOARD PASS | $($ctx.Board) | $($notes.Text)"; SetStatus 'BOARD PASS RECORDED' pass; ResetEvidence}catch{ErrorBox $_.Exception.Message}})
 $fail.Add_Click({try{if(!$board.Text.Trim() -or !$operator.Text.Trim() -or !$notes.Text.Trim()){throw 'Enter board ID, operator and failure reason.'}; $ctx=Context; AddRecord 'Board disposition' 'FAIL' '' $ctx $notes.Text; Log "BOARD FAIL | $($ctx.Board) | $($notes.Text)"; SetStatus 'BOARD FAIL RECORDED' fail; ResetEvidence}catch{ErrorBox $_.Exception.Message}})
 $form.Add_FormClosing({param($sender,$e) if($script:busy){$e.Cancel=$true; ErrorBox 'Wait for the operation to finish or cancel it before closing.'}else{try{SaveSettings}catch{}}})
+
+# ----- 15. Startup and shutdown -----
+# Restore preferences, not board-pass evidence. Render raw ports before friendly-name discovery.
 $exe.Text=FindExe; RefreshPorts -RawOnly
 if(Test-Path -LiteralPath $settings){try{$s=Get-Content -LiteralPath $settings -Raw|ConvertFrom-Json; if($s.Exe -and (Test-Path -LiteralPath $s.Exe)){$exe.Text=$s.Exe}; if($s.Schema -eq 12){if($s.Device -and $chip.Items.Contains($s.Device)){$chip.SelectedItem=$s.Device};if($baud.Items.Contains($s.Baud)){$baud.SelectedItem=$s.Baud}; if($null -ne $s.Reps){$reps.Value=$s.Reps}; if($null -ne $s.Delay){$delay.Value=$s.Delay}; if($null -ne $s.Retries){$retries.Value=$s.Retries}; $verbose.Checked=[bool]$s.Debug}; $io.Text=[string]$s.IO; $final.Text=[string]$s.Final; if($s.Operator){$operator.Text=$s.Operator}}catch{Log 'Saved settings could not be loaded.'}}
 ResetEvidence; Log "Session started. Logs: $logs"
