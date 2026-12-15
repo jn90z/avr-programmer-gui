@@ -180,9 +180,45 @@ function ErrorBox($s) { [void][Windows.Forms.MessageBox]::Show($form,$s,'UPDI Pr
 
 #region 05 - Backend discovery
 # Prefer portable files, then DxCore, then PATH. Saved preferences can override discovery.
-function FindExe { 
- foreach($candidate in @((Join-Path $PSScriptRoot 'avrdude\bin\avrdude.exe'),(Join-Path $PSScriptRoot 'avrdude\avrdude.exe'))){if(Test-Path -LiteralPath $candidate -PathType Leaf){return $candidate}}
- $p=Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude\avrdude_v8.1-released\bin\avrdude.exe'; if(Test-Path -LiteralPath $p){return $p}; $p=Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude'; if(Test-Path $p){$hit=Get-ChildItem $p -Filter avrdude.exe -Recurse -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if($hit){return $hit.FullName}}; $cmd=Get-Command avrdude.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd){return $cmd.Source}; return '' }
+<#
+.SYNOPSIS
+    Locates an AVRDUDE executable using portable and installed locations.
+.OUTPUTS
+    Executable path, or an empty string when discovery fails.
+#>
+function FindExe {
+    $portableCandidates = @(
+        (Join-Path $PSScriptRoot 'avrdude\bin\avrdude.exe')
+        (Join-Path $PSScriptRoot 'avrdude\avrdude.exe')
+    )
+    foreach ($candidate in $portableCandidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return $candidate
+        }
+    }
+
+    $dxCoreRoot = Join-Path $env:LOCALAPPDATA 'Arduino15\packages\DxCore\tools\avrdude'
+    $knownVersion = Join-Path $dxCoreRoot 'avrdude_v8.1-released\bin\avrdude.exe'
+    if (Test-Path -LiteralPath $knownVersion -PathType Leaf) {
+        return $knownVersion
+    }
+    if (Test-Path -LiteralPath $dxCoreRoot -PathType Container) {
+        $installed = Get-ChildItem -LiteralPath $dxCoreRoot -Filter avrdude.exe -Recurse -File |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if ($installed) {
+            return $installed.FullName
+        }
+    }
+
+    $command = Get-Command avrdude.exe -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($command) {
+        return $command.Source
+    }
+    return ''
+}
+
 # Show Windows friendly names, but keep the actual COM identifier for AVRDUDE.
 function SelectedComPort {
  if($port.SelectedIndex -ge 0 -and $port.Text -match '(?i)(?:^|\()(COM\d+)\)?$'){return $Matches[1].ToUpperInvariant()}
@@ -259,7 +295,26 @@ function AddRecord($operation,$result,$exitCode,$ctx,$detail='') { [pscustomobje
 
 #region 08 - Operation snapshot
 # Capture selected device, part ID, flash capacity and firmware hash for logging and command construction.
-function Context($firmware='') { $hash=''; if($firmware){$hash=(Get-FileHash -LiteralPath $firmware -Algorithm SHA256).Hash}; @{Board=$board.Text.Trim();Operator=$operator.Text.Trim();Port=(SelectedComPort);Baud=$baud.Text;Firmware=$firmware;Hash=$hash;Log=$session;Mode=$mode.SelectedIndex;Device=$chip.Text;Part=$script:devices[$chip.Text].Id;FlashSize=$script:devices[$chip.Text].Flash} }
+function Context($firmware = '') {
+    $hash = ''
+    if ($firmware) {
+        $hash = (Get-FileHash -LiteralPath $firmware -Algorithm SHA256 -ErrorAction Stop).Hash
+    }
+    $profile = $script:devices[$chip.Text]
+    @{
+        Board = $board.Text.Trim()
+        Operator = $operator.Text.Trim()
+        Port = (SelectedComPort)
+        Baud = $baud.Text
+        Firmware = $firmware
+        Hash = $hash
+        Log = $session
+        Mode = $mode.SelectedIndex
+        Device = $chip.Text
+        Part = $profile.Id
+        FlashSize = $profile.Flash
+    }
+}
 
 #endregion
 
@@ -289,7 +344,9 @@ function Test-IntelHexImage {
     $upperAddress = 0L
     $foundEof = $false
     $dataCount = 0L
-    foreach ($raw in [IO.File]::ReadLines($Path)) {
+    # ReadAllLines closes the file before validation; a rejected record must
+    # not leave a lazy enumerator holding the firmware file open on Windows.
+    foreach ($raw in [IO.File]::ReadAllLines($Path)) {
         $line = $raw.Trim()
         if (!$line) { continue }
         if ($foundEof) { throw 'Unexpected data after HEX EOF.' }
@@ -346,8 +403,26 @@ function ValidateHex($path) {
 
 #region 10 - Native process execution
 # Disable inputs during operations. Keep a process handle and drain stdout/stderr by offset; cross-stream order is not guaranteed.
-function SetBusy($value) { $script:busy=$value; foreach($c in $controls){$c.Enabled=!$value}; $cancel.Enabled=$value; $progress.Style=if($value){'Marquee'}else{'Blocks'}; if(!$value){$ioCheck.Enabled=$script:ioPassed; $finalCheck.Enabled=$script:finalPassed} }
-function QuoteArg([string]$arg) { if($arg.Contains('"') -or $arg.EndsWith('\')){throw 'Unsupported quote or trailing slash in argument.'}; '"'+$arg+'"' }
+function SetBusy([bool]$value) {
+    $script:busy = $value
+    foreach ($control in $controls) {
+        $control.Enabled = !$value
+    }
+    $cancel.Enabled = $value
+    $progress.Style = if ($value) { 'Marquee' } else { 'Blocks' }
+    if (!$value) {
+        $ioCheck.Enabled = $script:ioPassed
+        $finalCheck.Enabled = $script:finalPassed
+    }
+}
+# Start-Process in Windows PowerShell joins arguments into a command line.
+# Reject unsupported quoting rather than silently changing an argument.
+function QuoteArg([string]$arg) {
+    if ($arg.Contains('"') -or $arg.EndsWith('\')) {
+        throw 'Unsupported quote or trailing slash in argument.'
+    }
+    '"' + $arg + '"'
+}
 function Drain {
  foreach($p in @($script:outputFile,$script:errorFile)){
   if(!$p -or !(Test-Path -LiteralPath $p)){continue}
@@ -398,7 +473,10 @@ function StartOperation($operation) {
  if($script:busy){return}
  try{
   if(!(Test-Path -LiteralPath $exe.Text -PathType Leaf)){throw 'AVRDUDE executable not found. Browse to avrdude.exe.'}
-  $exe.Text=(Resolve-Path -LiteralPath $exe.Text).Path
+  # Avoid changing the executable control unnecessarily: its change handler
+  # invalidates programming evidence between the two firmware stages.
+  $resolvedExe = (Resolve-Path -LiteralPath $exe.Text -ErrorAction Stop).Path
+  if ($exe.Text -cne $resolvedExe) { $exe.Text = $resolvedExe }
   $exeDir=Split-Path $exe.Text -Parent
   $cfg=@((Join-Path $exeDir 'avrdude.conf'),(Join-Path (Split-Path $exeDir -Parent) 'etc\avrdude.conf'),(Join-Path $exeDir 'etc\avrdude.conf')) | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf} | Select-Object -First 1
   if(!$cfg){throw 'AVRDUDE configuration file not found beside executable or in etc directory.'}
