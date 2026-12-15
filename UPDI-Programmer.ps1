@@ -274,7 +274,24 @@ function RefreshPorts([switch]$RawOnly) {
 #region 07 - Settings and production evidence
 # Local preferences are not programming evidence. Changing board, target, firmware, operator, port or backend invalidates evidence.
 function PickFile($target,$filter) { $d=New-Object Windows.Forms.OpenFileDialog; $d.Filter=$filter; if($d.ShowDialog($form) -eq 'OK'){$target.Text=$d.FileName}; $d.Dispose() }
-function SaveSettings { @{Exe=$exe.Text;Port=(SelectedComPort);Baud=$baud.Text;IO=$io.Text;Final=$final.Text;Operator=$operator.Text;Schema=12;Device=$chip.Text;Reps=[int]$reps.Value;Delay=[int]$delay.Value;Retries=[int]$retries.Value;Debug=$verbose.Checked}|ConvertTo-Json|Set-Content -LiteralPath $settings -Encoding UTF8 }
+# Persist preferences only; programming evidence intentionally remains in memory.
+function SaveSettings {
+    @{
+        Exe = $exe.Text
+        Port = (SelectedComPort)
+        Baud = $baud.Text
+        IO = $io.Text
+        Final = $final.Text
+        Operator = $operator.Text
+        Schema = 12
+        Device = $chip.Text
+        Reps = [int]$reps.Value
+        Delay = [int]$delay.Value
+        Retries = [int]$retries.Value
+        Debug = $verbose.Checked
+    } | ConvertTo-Json | Set-Content -LiteralPath $settings -Encoding UTF8 -ErrorAction Stop
+}
+
 function ResetEvidence {
     $script:ioPassed=$false
     $script:finalPassed=$false
@@ -289,7 +306,24 @@ function CurrentFirmware {
     }
     return $final.Text.Trim()
 }
-function AddRecord($operation,$result,$exitCode,$ctx,$detail='') { [pscustomobject][ordered]@{Timestamp=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz');BoardID=$ctx.Board;Operator=$ctx.Operator;Operation=$operation;Result=$result;ExitCode=$exitCode;Port=$ctx.Port;Baud=$ctx.Baud;MCU=$ctx.Device;Firmware=$ctx.Firmware;SHA256=$ctx.Hash;Log=$ctx.Log;Notes=$detail} | Export-Csv -LiteralPath $csv -Append -NoTypeInformation -Encoding UTF8 -ErrorAction Stop }
+# Keep the existing CSV column names and order compatible with v1.2 logs.
+function AddRecord($operation, $result, $exitCode, $ctx, $detail = '') {
+    [pscustomobject][ordered]@{
+        Timestamp = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
+        BoardID = $ctx.Board
+        Operator = $ctx.Operator
+        Operation = $operation
+        Result = $result
+        ExitCode = $exitCode
+        Port = $ctx.Port
+        Baud = $ctx.Baud
+        MCU = $ctx.Device
+        Firmware = $ctx.Firmware
+        SHA256 = $ctx.Hash
+        Log = $ctx.Log
+        Notes = $detail
+    } | Export-Csv -LiteralPath $csv -Append -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+}
 
 #endregion
 
@@ -525,6 +559,56 @@ function StartOperation($operation) {
 #endregion
 
 #region 13 - Operation state machine
+<#
+.SYNOPSIS
+    Classifies a completed AVRDUDE process without accessing UI or hardware.
+.DESCRIPTION
+    Cancellation and timeout take priority over a successful exit code.
+    Read-only detection additionally requires the device signature in output.
+    AVRDUDE enforces the selected part's expected signature.
+#>
+function Get-OperationOutcome {
+    param(
+        [string]$Operation,
+        $ExitCode,
+        [string]$OutputText,
+        [switch]$Cancelled,
+        [switch]$TimedOut
+    )
+
+    $result = 'FAIL'
+    $classification = 'Unknown failure'
+    $needsSignature = $Operation -in @('Detect', 'Benchmark', 'Preflight')
+    $hasSignature = $OutputText -match '(?i)device signature\s*=\s*(?:0x)?[0-9a-f]{2}\s*[0-9a-f]{2}\s*[0-9a-f]{2}'
+
+    if ($Cancelled) {
+        $result = 'CANCELLED'
+        $classification = 'Cancelled'
+    } elseif ($TimedOut) {
+        $classification = 'Timeout'
+    } elseif ($null -ne $ExitCode -and $ExitCode -eq 0 -and (!$needsSignature -or $hasSignature)) {
+        $result = 'PASS'
+        $classification = 'OK'
+    } elseif ($OutputText -match '(?i)signature.*(?:invalid|expected|mismatch)') {
+        $classification = 'Device signature'
+    } elseif ($OutputText -match '(?i)cannot open|access is denied|ser_open') {
+        $classification = 'Serial port'
+    } elseif ($OutputText -match '(?i)UPDI link initialization failed|initialization failed') {
+        $classification = 'UPDI communication'
+    } elseif ($OutputText -match '(?i)dummy write operation failed|wait NVM ready|updi_nvm_wait_ready|unable to write flash') {
+        $classification = 'NVM programming'
+    } elseif ($OutputText -match '(?i)verification error|verify failed') {
+        $classification = 'Verification'
+    } elseif ($needsSignature -and $ExitCode -eq 0 -and !$hasSignature) {
+        $classification = 'Missing signature evidence'
+    }
+
+    [pscustomobject]@{
+        Result = $result
+        Classification = $classification
+    }
+}
+
 # Launch queued work, drain output, enforce detection timeout, classify completion and transition or persist results.
 $timer=New-Object Windows.Forms.Timer; $timer.Interval=250
 $timer.Add_Tick({
@@ -541,9 +625,9 @@ $timer.Add_Tick({
   $timer.Stop(); $script:proc.WaitForExit(); Drain
   $code=$null; try{$code=$script:proc.ExitCode}catch{Log "Exit code unavailable: $_"}
   $duration=[int]((Get-Date)-$script:started).TotalMilliseconds
-  $signatureOK=$script:operationText -match '(?i)device signature\s*=\s*(?:0x)?[0-9a-f]{2}\s*[0-9a-f]{2}\s*[0-9a-f]{2}'
-  $result=if($script:stopRequested){'CANCELLED'}elseif(!$script:exitTimedOut -and $null -ne $code -and $code -eq 0 -and ($script:last -notin @('Detect','Benchmark','Preflight') -or $signatureOK)){'PASS'}else{'FAIL'}
-  $classification=if($result -eq 'PASS'){'OK'}elseif($script:stopRequested){'Cancelled'}elseif($script:exitTimedOut){'Timeout'}elseif($script:operationText -match '(?i)UPDI link initialization failed|initialization failed'){'UPDI communication'}elseif($script:operationText -match '(?i)signature.*(?:invalid|expected|mismatch)'){'Device signature'}elseif($script:operationText -match '(?i)dummy write operation failed|wait NVM ready|updi_nvm_wait_ready|unable to write flash'){'NVM programming'}elseif($script:operationText -match '(?i)verification error|verify failed'){'Verification'}elseif($script:operationText -match '(?i)cannot open|access is denied|ser_open'){'Serial port'}else{'Unknown failure'}
+  $outcome = Get-OperationOutcome -Operation $script:last -ExitCode $code -OutputText $script:operationText -Cancelled:$script:stopRequested -TimedOut:$script:exitTimedOut
+  $result = $outcome.Result
+  $classification = $outcome.Classification
   if($null -eq $code){$code='UNAVAILABLE'}
   Log "ATTEMPT END | $result | Exit code=$code | Duration=${duration}ms | Classification=$classification"
   if($script:last -eq 'Benchmark'){
