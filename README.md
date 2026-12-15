@@ -2,6 +2,21 @@
 
 Windows PowerShell 5.1 / Windows Forms production programming front end for AVRDUDE 8.1 and SerialUPDI adapters such as the Adafruit UPDI Friend.
 
+## Project status
+
+Main is the documented v1.2 baseline. Development for the next version takes place on `v1.3-dev`. See [changelog](CHANGELOG.md) for changes and qualification status.
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `UPDI-Programmer.ps1` | Windows Forms application, organized by numbered source sections |
+| `Launch-UPDI-Programmer.cmd` | Windows launcher |
+| `docs/ARCHITECTURE.md` | Source map, state machine and extension points |
+| `docs/TESTING.md` | Regression matrix and hardware qualification |
+| `CONTRIBUTING.md` | Coding conventions, privacy and review practices |
+| `CHANGELOG.md` | Baseline changes and development history |
+
 ## Setup
 
 1. Obtain AVRDUDE 8.1 from its official releases, or install DxCore 1.6.2 through Arduino IDE Boards Manager using `http://drazzy.com/package_drazzy.com_index.json`.
@@ -30,3 +45,15 @@ Original AVR128DB48 workflow was exercised on hardware before import. The expand
 - https://github.com/avrdudes/avrdude
 - https://github.com/SpenceKonde/DxCore
 - https://learn.adafruit.com/adafruit-updi-friend
+
+## Developer documentation
+
+Read the [architecture guide](docs/ARCHITECTURE.md) before changing operation handling. Follow the [contribution guide](CONTRIBUTING.md) and use the [testing guide](docs/TESTING.md) before proposing a release. The current application deliberately remains a single script to retain existing deployment behavior; module extraction is planned for v1.3.
+
+## Troubleshooting
+
+- Missing AVRDUDE: check executable and matching configuration; browse to the executable if discovery fails.
+- Missing CH340: check Device Manager, driver, USB cable and refresh; select manually if discovery is ambiguous.
+- UPDI initialization or NVM timeout: check rated target power, ground, fixture contact and logic voltage before changing baud. Do not force a signature.
+- Verification failure: quarantine the target and investigate before another programming attempt.
+- Startup policy error: follow your organization's approved PowerShell execution policy; the launcher does not bypass it.
