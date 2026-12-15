@@ -1,0 +1,17 @@
+*.hex
+*.ihex
+*.eep
+*.bin
+*.elf
+*.log
+*.csv
+*.tmp
+settings.json
+settings.local.json
+Firmware/
+Logs/
+Backup*/
+avrdude/
+*.zip
+*.exe
+*.dll
