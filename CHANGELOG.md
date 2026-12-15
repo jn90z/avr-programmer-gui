@@ -9,6 +9,9 @@
 - Preserved the existing two-stage production workflow and local storage.
 - Additional targets and source changes require Windows and hardware qualification.
 
-## v1.3 (planned)
+## v1.3 (development)
 
-Modularize device profiles, validation, backend execution and UI state; introduce automated regression tests and broaden supported programmer interfaces only after explicit capability validation.
+- Retain a single application script with collapsible regions.
+- Improve readability and isolate the pure HEX validator within the main script.
+- Add hardware-free regression checks and Windows CI.
+- Further source cleanup, device discovery and programming workflow improvements remain planned.
