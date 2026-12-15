@@ -63,4 +63,4 @@ Do not add background control updates without an explicit UI-thread marshaling s
 
 Add target profiles in the ordered device table (display name, AVRDUDE ID, flash bytes). Check the backend configuration and device datasheet; qualify physical hardware before production. SerialUPDI is not compatible with every AVR interface. Adding ISP/PDI requires explicit backend capability and hardware checks.
 
-For v1.3, extract pure device/HEX/argument logic into modules before rewriting the form. Separate process execution from UI state and storage, then add tests for each boundary. Preserve the existing launcher and operator workflow until a migration is documented.
+For v1.3, retain one primary PowerShell file and isolate pure device, HEX and argument functions within collapsible regions. Extract function definitions via the PowerShell AST for hardware-free tests. Keep process execution, UI state and storage logically separate, without adding deployment dependencies.
