@@ -4,7 +4,7 @@ Windows PowerShell 5.1 / Windows Forms production programming front end for AVRD
 
 ## Project status
 
-Main is the documented v1.2 baseline. Development for the next version takes place on `v1.3-dev`. See [changelog](CHANGELOG.md) for changes and qualification status.
+This is the v1.3 development branch. Main remains the documented v1.2 baseline. See [changelog](CHANGELOG.md) for changes and qualification status.
 
 ## Repository layout
 
@@ -15,6 +15,8 @@ Main is the documented v1.2 baseline. Development for the next version takes pla
 | `docs/ARCHITECTURE.md` | Source map, state machine and extension points |
 | `docs/TESTING.md` | Regression matrix and hardware qualification |
 | `CONTRIBUTING.md` | Coding conventions, privacy and review practices |
+| `tests/Programmer.Tests.ps1` | Hardware-free parser and HEX regression checks |
+| `.github/workflows/ci.yml` | Windows PowerShell CI |
 | `CHANGELOG.md` | Baseline changes and development history |
 
 ## Setup
@@ -48,7 +50,7 @@ Original AVR128DB48 workflow was exercised on hardware before import. The expand
 
 ## Developer documentation
 
-Read the [architecture guide](docs/ARCHITECTURE.md) before changing operation handling. Follow the [contribution guide](CONTRIBUTING.md) and use the [testing guide](docs/TESTING.md) before proposing a release. The current application deliberately remains a single script to retain existing deployment behavior; module extraction is planned for v1.3.
+Read the [architecture guide](docs/ARCHITECTURE.md) before changing operation handling. Follow the [contribution guide](CONTRIBUTING.md) and use the [testing guide](docs/TESTING.md) before proposing a release. The application deliberately remains a single PowerShell script, organized with collapsible regions and independently testable functions. No application modules or additional runtime dependencies are planned.
 
 ## Troubleshooting
 
