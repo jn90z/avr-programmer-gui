@@ -2,7 +2,7 @@
 
 ## Branching and reviews
 
-Keep main as the documented v1.2 baseline until a development branch is qualified. Use the v1.3-dev branch for the next development cycle. Make small, focused commits and use pull requests for review. Record user-facing changes in CHANGELOG.md.
+Keep main as the latest integrated snapshot. Use the v1.3-dev branch for ongoing development. Distinguish passing software checks from hardware qualification before declaring a production release. Make small, focused commits and use pull requests for review. Record user-facing changes in CHANGELOG.md.
 
 ## Coding conventions
 
