@@ -4,7 +4,7 @@ Windows PowerShell 5.1 / Windows Forms production programming front end for AVRD
 
 ## Project status
 
-This is the v1.3 development branch. Main remains the documented v1.2 baseline. See [changelog](CHANGELOG.md) for changes and qualification status.
+This repository tracks the v1.3 development series. Main contains the latest integrated development snapshot; `v1.3-dev` remains the development branch. This is not a fully hardware-qualified production release. See [changelog](CHANGELOG.md) for changes and qualification status.
 
 ## Repository layout
 
@@ -15,7 +15,7 @@ This is the v1.3 development branch. Main remains the documented v1.2 baseline. 
 | `docs/ARCHITECTURE.md` | Source map, state machine and extension points |
 | `docs/TESTING.md` | Regression matrix and hardware qualification |
 | `CONTRIBUTING.md` | Coding conventions, privacy and review practices |
-| `tests/Programmer.Tests.ps1` | Hardware-free parser and HEX regression checks |
+| `tests/Programmer.Tests.ps1` | Hardware-free parser, HEX and operation outcome regression checks |
 | `.github/workflows/ci.yml` | Windows PowerShell CI |
 | `CHANGELOG.md` | Baseline changes and development history |
 
@@ -23,10 +23,37 @@ This is the v1.3 development branch. Main remains the documented v1.2 baseline. 
 
 1. Obtain AVRDUDE 8.1 from its official releases, or install DxCore 1.6.2 through Arduino IDE Boards Manager using `http://drazzy.com/package_drazzy.com_index.json`.
 2. Extract the standalone distribution to the ignored local `avrdude/` directory, or browse to its executable. The DxCore installation is discovered automatically. The executable and matching configuration are required.
-3. Connect the programmer and target ground/UPDI; verify wiring, rated external target power and matching logic voltage. Never apply board input voltage directly to UPDI. Install the USB serial driver if necessary.
+3. Connect the programmer as described in [Programmer wiring](#programmer-wiring--adafruit-updi-friend). Verify rated target power and matching logic voltage. Install the USB serial driver if necessary.
 4. Run `Launch-UPDI-Programmer.cmd` under the organization's approved PowerShell execution policy.
 5. Select the correct target MCU, COM device and qualified baud. A single CH340 is selected automatically; otherwise select manually.
 6. Detect MCU. Enter board ID and operator, select approved local firmware files, then Program + verify. Complete functional checks before recording board PASS.
+
+## Programmer wiring — Adafruit UPDI Friend
+
+The standard three-wire JST-SH cable supplied with the Adafruit UPDI Friend uses the following pinout. Verify the adapter labels and target schematic before connecting; other adapters may use different wire colors.
+
+| Wire color | Programmer signal | Externally powered target |
+| --- | --- | --- |
+| Red | PWR (USB-derived 3.3 V or 5 V output) | Leave disconnected and insulate the terminal |
+| White | UPDI | Connect to the target MCU's UPDI data pin |
+| Black | GND | Connect to the target board's common ground |
+
+```text
+UPDI Friend                   Target board
+Red   (PWR)  ---- X           Not connected
+White (UPDI) ---------------- UPDI
+Black (GND)  ---------------- GND
+
+External rated DC supply ---- Target board's normal power input
+```
+
+- Connect with power removed; verify wiring and polarity before applying power.
+- For a board requiring external power, supply its specified input voltage separately. A 12 V-rated board receives 12 V at its normal power input, not at the programmer or MCU pin.
+- The programmer's voltage selector sets both the PWR output and UPDI logic level. Match it to the MCU's actual operating logic voltage, not necessarily the board input voltage.
+- Leave the red wire disconnected when using a separate target power supply to avoid connecting competing supplies. Do not feed external voltage into the programmer's PWR output.
+- Apply rated target power before Detect or Program. A common ground is required.
+
+Reference: [Adafruit UPDI Friend pinouts](https://learn.adafruit.com/adafruit-updi-friend/pinouts).
 
 ## Target support
 
@@ -40,7 +67,7 @@ Settings and logs remain in the current user's local application data directory 
 
 ## Validation
 
-Original AVR128DB48 workflow was exercised on hardware before import. The expanded profiles and portable discovery require Windows runtime and target hardware qualification. Default baud is 57600; use a qualified rate for your fixture. The initial import preserves v1.2 naming and production workflow.
+The original AVR128DB48 workflow was exercised on hardware before import. Windows CI has passed the 20 hardware-free regression cases for the HEX validator and operation outcome classifier. The expanded profiles and subsequent source changes still require Windows GUI runtime and target hardware qualification. Default baud is 57600; use a qualified rate for your fixture (4800 is a slower troubleshooting option). The v1.3 development snapshot preserves the v1.2 production workflow and single-script layout.
 
 ## References
 
