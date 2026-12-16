@@ -1,5 +1,7 @@
 # AVR Programmer GUI
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Windows PowerShell 5.1 / Windows Forms production programming front end for AVRDUDE 8.1 and SerialUPDI adapters such as the Adafruit UPDI Friend.
 
 ## Project status
@@ -55,6 +57,18 @@ External rated DC supply ---- Target board's normal power input
 
 Reference: [Adafruit UPDI Friend pinouts](https://learn.adafruit.com/adafruit-updi-friend/pinouts).
 
+## Optional Arduino IDE ZIP setup (Windows)
+
+If AVRDUDE is not already available, Arduino IDE can install it through DxCore.
+
+1. Visit the [official Arduino software download page](https://www.arduino.cc/en/software/) and select the Windows 64-bit ZIP package, or use the [Arduino IDE release archives](https://github.com/arduino/arduino-ide/releases) to select a specific version.
+2. Extract the ZIP to a writable local folder and launch Arduino IDE. No IDE installer is required.
+3. Open File > Preferences and add `http://drazzy.com/package_drazzy.com_index.json` to Additional Boards Manager URLs.
+4. Open Boards Manager, search for DxCore, and install version 1.6.2.
+5. Close Arduino IDE after installation. The PowerShell GUI discovers the installed AVRDUDE under the current user's Arduino15 directory. Keep the installed tool files and matching configuration.
+
+Arduino IDE is only needed for this installation route. Board, port and programmer selections in Arduino IDE are not required for the PowerShell workflow. Alternatively, obtain AVRDUDE directly from its [official releases](https://github.com/avrdudes/avrdude/releases). USB driver installation may require administrator approval.
+
 ## Target support
 
 The selectable profiles cover AVR128DB48, AVR128DA48, AVR64DB32, AVR32DA32, ATmega4809, ATtiny1616, ATtiny3216, ATtiny1604 and ATtiny817. The profile controls AVRDUDE part ID and flash capacity; AVRDUDE checks the device signature without forced overrides. These are initial SerialUPDI profiles, not hardware-qualified for every target. Add new profiles in the device table after checking the installed AVRDUDE configuration and datasheet. Classic ISP-only AVR parts require a different programmer backend and are not supported yet.
@@ -86,3 +100,7 @@ Read the [architecture guide](docs/ARCHITECTURE.md) before changing operation ha
 - UPDI initialization or NVM timeout: check rated target power, ground, fixture contact and logic voltage before changing baud. Do not force a signature.
 - Verification failure: quarantine the target and investigate before another programming attempt.
 - Startup policy error: follow your organization's approved PowerShell execution policy; the launcher does not bypass it.
+
+## License
+
+This project's original source code and documentation are licensed under the [MIT License](LICENSE). AVRDUDE, Arduino IDE, DxCore and other third-party components are separately licensed and are not relicensed by this repository. Firmware is not included.
