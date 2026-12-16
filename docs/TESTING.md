@@ -49,7 +49,7 @@ The original AVR128DB48 workflow was exercised on hardware. The generalized prof
 
 ## Automated tests
 
-Run `powershell.exe -NoProfile -File .\tests\Programmer.Tests.ps1` from the repository root. The script parses the application and loads only the HEX validator via its AST; no GUI or hardware is opened. Twenty cases cover Intel HEX records, checksums, EOF, flash boundaries, extended addressing, and native operation outcome classification. The first nine HEX cases passed Windows CI after correcting file-handle retention; the expanded suite requires its own CI result. CI runs these checks on Windows. Additional coverage is planned.
+Run `powershell.exe -NoProfile -File .\tests\Programmer.Tests.ps1` from the repository root. The script parses the application and loads only the HEX validator and operation outcome classifier via its AST; no GUI or hardware is opened. Twenty cases cover Intel HEX records, checksums, EOF, flash boundaries, extended addressing, and native operation outcome classification. All twenty cases passed Windows CI ([run 49677851411](https://github.com/jn90z/avr-programmer-gui/actions/runs/49677851411)). CI runs these checks on Windows. Additional coverage is planned.
 
 ## Future automated tests
 
