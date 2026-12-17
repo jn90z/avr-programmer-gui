@@ -4,9 +4,11 @@
 
 Windows PowerShell 5.1 / Windows Forms production programming front end for AVRDUDE 8.1 and SerialUPDI adapters such as the Adafruit UPDI Friend.
 
-## Project status
+## Production status
 
-This repository tracks the v1.3 development series. Main contains the latest integrated development snapshot; `v1.3-dev` remains the development branch. This is not a fully hardware-qualified production release. See [changelog](CHANGELOG.md) for changes and qualification status.
+The SerialUPDI production programming workflow is in regular use and has demonstrated consistent operation in the maintainer's production environment. The application provides a repeatable two-stage programming and functional-test process with device detection, flash verification, firmware SHA-256 tracking and local production records.
+
+Main contains the current production-use application; `v1.3-dev` is retained for ongoing development. Qualification of additional MCU profiles, adapters and fixtures remains application-specific. See [changelog](CHANGELOG.md) for development history.
 
 ## Repository layout
 
@@ -81,7 +83,9 @@ Settings and logs remain in the current user's local application data directory 
 
 ## Validation
 
-The original AVR128DB48 workflow was exercised on hardware before import. Windows CI has passed the 20 hardware-free regression cases for the HEX validator and operation outcome classifier. The expanded profiles and subsequent source changes still require Windows GUI runtime and target hardware qualification. Default baud is 57600; use a qualified rate for your fixture (4800 is a slower troubleshooting option). The v1.3 development snapshot preserves the v1.2 production workflow and single-script layout.
+The AVR128DB48 SerialUPDI workflow has been exercised on hardware and is reported by the maintainer to work consistently in production. Windows CI has passed 20 hardware-free regression cases covering Intel HEX validation and operation outcome classification. These checks complement, rather than replace, target-specific hardware and functional testing.
+
+The default baud is 57600; use the qualified rate for your fixture. A rate of 4800 is available for troubleshooting and slower links. Qualify additional device profiles and fixtures before introducing them into production.
 
 ## References
 
